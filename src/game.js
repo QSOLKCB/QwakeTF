@@ -81,7 +81,9 @@ export class Game {
   suicide(p) { if (!p.dead) { this.killPlayer(p, p, 'suicide'); p.respawnTime = this.time + 2; } }
   setTeam(p, team) { p.wantTeam = team; p.team = team; if (!p.dead) this.killPlayer(p, null, 'changed team'); if (p.flag) this.dropFlag(p); this.destroyBuildingsOf(p); }
   findSpawn(team) {
-    const list = this.map.spawns[team]; const order = list.slice().sort(() => Math.random() - 0.5);
+    const list = this.map.spawns[team];
+    if (this.settings.flagRun) return list[2] || list[0]; // Aligned with the exit on both maps.
+    const order = list.slice().sort(() => Math.random() - 0.5);
     for (const s of order) { let blocked = false; for (const q of this.players) { if (!q.dead && v3.dist2(q.origin, s.origin) < 48 * 48) { blocked = true; break; } } if (!blocked) return s; }
     return order[0];
   }
@@ -98,7 +100,7 @@ export class Game {
     p.anim = 'stand'; p.frame = PFRAMES.stand[0]; p.animT = 0; p.nextAttack = this.time + 0.3; p.spawnTime = this.time; p.lastAttacker = null; p.buildTimer = 0;
     for (const pipe of p.pipes) pipe.dead = true; p.pipes = [];
     if (!silent) { this.fx.teleport(p.origin); this.sound('misc/r_tele1', p.origin, 0.6); }
-    this.events.push({ type: 'spawn', p });
+    this.events.push({ type: 'spawn', tick: this.tickCount, p });
   }
   killPlayer(p, attacker, how, gib = false) {
     if (p.dead) return;
@@ -275,7 +277,7 @@ export class Game {
           if (p.flag) continue;
           f.state = 'carried'; f.carrier = p; p.flag = f; p.flagTime = this.time; p.disguise = null;
           this.msg(`${p.name} picked up the ${TEAM_NAMES[f.team]} flag!`); this.sound('items/protect', null, 0.6); this.center(p === this.human ? 'You have the enemy flag! Take it to your capture point.' : `${TEAM_NAMES[p.team]} has the ${TEAM_NAMES[f.team]} flag!`, 3);
-          this.events.push({ type: 'flagtake', f, p });
+          this.events.push({ type: 'flagtake', tick: this.tickCount, f, p });
           break;
         } else if (f.state === 'dropped') { this.returnFlag(f, p); break; }
       }
@@ -288,7 +290,7 @@ export class Game {
       if (o[0] >= cap.mins[0] && o[0] <= cap.maxs[0] && o[1] >= cap.mins[1] && o[1] <= cap.maxs[1] && o[2] >= cap.mins[2] - 24 && o[2] <= cap.maxs[2]) {
         const f = p.flag; p.flag = null; p.stats.caps++; this.score[p.team] += 10; this.returnFlag(f);
         this.msg(`${p.name} captured the ${TEAM_NAMES[f.team]} flag! ${TEAM_NAMES[p.team]} +10`); this.center(`${TEAM_NAMES[p.team]} team captured the flag!`, 3); this.sound('misc/secret', null, 0.8);
-        this.events.push({ type: 'capture', p });
+        this.events.push({ type: 'capture', tick: this.tickCount, p });
         if (this.score[p.team] >= this.settings.capLimit * 10) this.endRound(p.team);
       }
     }
@@ -448,6 +450,7 @@ export class Game {
   selectWeapon(p, idx) { if (idx < 0 || idx >= p.weapons.length) return; if (p.chargeHeld || p.spinup > 0) return; p.weaponIdx = idx; p.zoom = false; p.nextAttack = Math.max(p.nextAttack, this.time + 0.25); p.wswitchTime = this.time; }
   // ---------- main loop ----------
   step(dt) {
+    if (this.settings.flagRun && this.roundOver) return;
     for (const p of this.players) { p.prevOrigin = v3.copy(p.origin); if (p.bot) p.msgQueue.length = 0; }
     for (const pr of this.projectiles) pr.prevOrigin = v3.copy(pr.origin);
     this.time += dt; this.tickCount++;
@@ -459,7 +462,7 @@ export class Game {
     this.updateProjectiles(dt);
     this.updateNailGrenades(dt);
     this.updateBuildings(dt);
-    this.updateFlags(dt);
+    if (!this.settings.flagRun || !this.roundOver) this.updateFlags(dt);
     this.updateItems(dt);
     this.updateDoors(dt);
     this.updateZones(dt);

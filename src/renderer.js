@@ -61,6 +61,31 @@ layout(location=0) in vec3 aPos; layout(location=1) in vec4 aCol; uniform mat4 u
 const LINE_FS = `#version 300 es
 precision mediump float; in vec4 vCol; out vec4 fragColor; void main(){ fragColor=vCol; }`;
 
+// Nine-tap high-light filter adapted from FPSJS modules/fx/composite.js.
+const BLOOM_VS = `#version 300 es
+out vec2 uv;
+void main(){
+  uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(uv * 2. - 1., 0., 1.);
+}`;
+const BLOOM_FS = `#version 300 es
+precision highp float;
+uniform sampler2D scene;
+uniform vec2 spread;
+in vec2 uv;
+out vec4 fragColor;
+vec3 bright(vec2 offset){
+  vec3 c = texture(scene, uv + offset * spread).rgb;
+  return c * smoothstep(.60, .96, max(c.r, max(c.g, c.b)));
+}
+void main(){
+  vec3 base = texture(scene, uv).rgb;
+  vec3 halo = 4. * bright(vec2(0.));
+  halo += 2. * (bright(vec2(1.,0.)) + bright(vec2(-1.,0.)) + bright(vec2(0.,1.)) + bright(vec2(0.,-1.)));
+  halo += bright(vec2(1.,1.)) + bright(vec2(-1.,1.)) + bright(vec2(1.,-1.)) + bright(vec2(-1.,-1.));
+  fragColor = vec4(base + (1. - base) * halo * (.48 / 16.), 1.);
+}`;
+
 function compile(gl, vs, fs) {
   const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); return sh; };
   const p = gl.createProgram(); gl.attachShader(p, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
@@ -270,6 +295,43 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0); gl.uniform1i(p.u.uTex, 0);
     for (const g of bm.groups) { gl.bindTexture(gl.TEXTURE_2D, g.tex.tex); gl.bindVertexArray(g.vao); gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0); }
     gl.bindVertexArray(null);
+  }
+  // Adapted from FPSJS modules/fx/composite.js (Apache-2.0). Copy the resolved
+  // colour buffer so the scene keeps native MSAA and the HUD stays unfiltered.
+  bloom(enabled) {
+    const gl = this.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    if (!enabled || !w || !h || w * h > 4096 * 2160 || this.bloomFailed) {
+      if (this.sceneCopy) { gl.deleteTexture(this.sceneCopy); this.sceneCopy = null; }
+      return;
+    }
+    if (!this.bloomProgram) {
+      try {
+        this.bloomProgram = compile(gl, BLOOM_VS, BLOOM_FS);
+      } catch (error) {
+        this.bloomFailed = true;
+        console.warn('Bloom unavailable', error);
+        return;
+      }
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    if (!this.sceneCopy || w !== this.copyW || h !== this.copyH) {
+      if (this.sceneCopy) gl.deleteTexture(this.sceneCopy);
+      this.sceneCopy = gl.createTexture();
+      if (!this.sceneCopy) { this.bloomFailed = true; return; }
+      gl.bindTexture(gl.TEXTURE_2D, this.sceneCopy);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGB8, w, h);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.copyW = w; this.copyH = h;
+    } else gl.bindTexture(gl.TEXTURE_2D, this.sceneCopy);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(this.bloomProgram.prog);
+    gl.uniform2f(this.bloomProgram.u.spread, 3 / w, 3 / h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.DEPTH_TEST);
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
   beginFrame(eye, angles, fov, time) {
     const gl = this.gl; this.resize(); this.time = time; this.eye = eye; this.fov = fov;

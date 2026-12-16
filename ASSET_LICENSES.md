@@ -7,7 +7,7 @@ fortressone.org was not reachable from the build environment. This is a practica
 
 | Source | License | Notes |
 |---|---|---|
-| **LibreQuake** | BSD-3-Clause for models, textures, sounds and graphics. GPL-2 for its QuakeC, progs.dat and pop.lmp. | Every asset in QwakeTF comes from here. Keep the copyright notice: see `assets/licenses/librequake/`. |
+| **LibreQuake** | BSD-3-Clause for models, textures, sounds and graphics. GPL-2 for its QuakeC, progs.dat and pop.lmp. | Source of the bundled game art and sound. QwakeTF also generates its own props and animated banners in code. Keep the copyright notice: see `assets/licenses/librequake/`. |
 
 ## Reusable with conditions (not used in QwakeTF)
 

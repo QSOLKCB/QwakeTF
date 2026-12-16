@@ -46,3 +46,37 @@ code { background: #1b1f28; padding: 1px 5px; border-radius: 3px; }
 #con-out { flex: 1; overflow-y: auto; padding: 10px 14px; color: #d8cfb8; white-space: pre-wrap; }
 .con-row { display: flex; align-items: center; gap: 6px; padding: 6px 14px 10px; color: #e8a23a; }
 .con-row input { flex: 1; background: transparent; border: none; outline: none; color: #fff; font: inherit; padding: 4px 0; }
+
+/* Keep long menus reachable even on a short landscape display. */
+.screen > .card { margin-block: auto; }
+.classes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.brief { font-size: 14px; color: #e5d7b7; }
+.home {
+  justify-content: flex-start;
+  background: linear-gradient(90deg, #080d14f7, #080d14b8 38%, #080d1420 82%),
+              linear-gradient(0deg, #080d1490, transparent 50%);
+}
+.front { margin: auto 0 auto clamp(0px, 6vw, 140px); width: min(420px, 95%); padding: 12px 0; }
+.kicker, .maplist { font: bold clamp(10px, 1.2vw, 13px) ui-monospace, monospace; letter-spacing: .17em; }
+.kicker { color: #ffbc56; }
+.front h1 { margin: .08em 0; font: italic 1000 clamp(50px, 10vw, 95px)/1 system-ui; letter-spacing: -.04em; color: #fff6dc; text-shadow: 0 .05em #472c1b; }
+.front h1 b { color: #ffac36; }
+.maplist { color: #d5dbe4; margin: 1rem 0 clamp(22px, 6vh, 55px); }
+.maplist i { display: inline-block; width: 5px; height: 5px; margin: 0 4px 2px; background: var(--blue); transform: rotate(45deg); }
+.maplist i + i { background: var(--red); }
+.mode { text-align: left; width: 100%; position: relative; border-radius: 2px; margin-bottom: 10px; padding: 14px 20px; background: #131e2bee; border-left: 4px solid var(--blue); }
+.mode.trial { border-left-color: var(--accent); }
+.mode span { display: block; font-size: 21px; font-weight: 800; }
+.mode small { color: #c5ced9; font-weight: 500; }
+.mode::after { content: '›'; position: absolute; right: 20px; top: 50%; transform: translateY(-55%); font-size: 32px; color: #ffc169; }
+.mode:hover, .mode:focus-visible { background: #35271b; border-color: #ffbc56; }
+.links { display: flex; justify-content: space-between; gap: 4px; }
+.links button { background: #0b1019cc; padding: 10px; font-size: 13px; flex: auto; }
+.links button:hover { color: #ffbc56; }
+@media (max-width: 620px) {
+  .classes { grid-template-columns: 1fr; }
+  .front { margin-inline: auto; }
+  .mode { padding-left: 10px; }
+  .mode small { font-size: 11px; }
+  .links button { padding: 8px 4px; }
+}

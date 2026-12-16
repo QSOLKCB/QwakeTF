@@ -1,7 +1,9 @@
 // 2D canvas HUD: status bar, scores, flags, killfeed, crosshair, scoreboard, screen effects.
 import { CLASSES, WEAPONS, GRENADES, TEAM_NAMES, TEAM_CSS, SENTRY } from './defs.js';
 import { CONTENTS } from './world.js';
-import { v3 } from './math.js';
+import { bearing } from './guide.js';
+import { runTime } from './flag-run.js';
+import { FLAG_RETURN_TIME } from './game.js';
 
 const FONT = '"Chakra Petch", "Segoe UI", system-ui, sans-serif';
 
@@ -12,10 +14,12 @@ export class HUD {
     this.resize(); const ctx = this.ctx; ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); ctx.clearRect(0, 0, this.W, this.H);
     const app = this.app, g = app.game; if (!g || app.state !== 'playing') return;
     const h = g.human; const W = this.W, H = this.H, s = this.s;
+    if (app.run && g.roundOver) { this.result(g, app.run); return; }
     this.screenEffects(g, h, time);
+    if (app.settings.guide && h && !h.dead && !h.zoom && !g.roundOver) this.objective(g, h);
     if (h && !h.dead) { this.crosshair(g, h, time); this.statusBar(g, h, time); this.engineerPanel(g, h); this.sniperCharge(g, h); this.grenTimer(g, h); }
     if (h && h.dead && !g.roundOver) { const t = Math.max(0, h.respawnTime - g.time); this.text(t > 0.05 && g.time - h.deathTime < 1.5 ? 'You died' : (g.time - h.deathTime >= 1.5 ? 'Click or press Space to respawn' : ''), W / 2, H * 0.62, 22 * s, '#fff', 'center'); if (t > 0) this.text(`Auto respawn in ${t.toFixed(1)}s`, W / 2, H * 0.62 + 28 * s, 15 * s, '#bbb', 'center'); }
-    this.topBar(g, time);
+    if (app.run) this.runClock(g, app.run); else this.topBar(g, time);
     this.killfeed(g);
     this.messages(g);
     if (g.centerMsg) this.multiline(g.centerMsg.text, W / 2, H * 0.3, 22 * s, '#ffe9a8');
@@ -79,19 +83,58 @@ export class HUD {
   }
   sniperCharge(g, h) { if (!h.chargeHeld) return; const s = this.s, W = this.W, H = this.H; const w = 160 * s; this.panel(W / 2 - w / 2 - 4, H / 2 + 40 * s, w + 8, 14 * s, 0.6); this.ctx.fillStyle = h.charge >= 1 ? '#ff5040' : '#ffd24d'; this.ctx.fillRect(W / 2 - w / 2, H / 2 + 43 * s, w * h.charge, 8 * s); }
   grenTimer(g, h) { if (!h.primed) return; const left = GRENADES[h.primed.type].fuse - (g.time - h.primed.time); this.text(`${GRENADES[h.primed.type].name}: ${left.toFixed(1)}`, this.W / 2, this.H / 2 + 70 * this.s, 16 * this.s, left < 1 ? '#ff5040' : '#ffd24d', 'center'); }
+  objective(g, h) {
+    const ctx = this.ctx, s = this.s;
+    const goal = this.app.guide.sample(g, h);
+    const color = goal.team ? '#ff8372' : '#85b9ff';
+    const compact = this.W < 760 * s;
+    ctx.save();
+    ctx.translate(14 * s, (compact ? 62 : 10) * s);
+    ctx.scale(s, s);
+    this.panel(0, 0, 200, 44, .78);
+    ctx.fillStyle = color; ctx.fillRect(0, 3, 3, 38);
+    this.text(goal.label, 51, 15, 14, '#fff', 'left', 800);
+    this.text(goal.hint, 51, 32, 12, color);
+    ctx.translate(26, 22);
+    ctx.rotate(bearing(h.origin, goal.pos, this.app.view.angles[1]));
+    ctx.beginPath();
+    ctx.moveTo(0, -15); ctx.lineTo(11, 11); ctx.lineTo(0, 6); ctx.lineTo(-11, 11);
+    ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+    ctx.restore();
+  }
+  runClock(g, run) {
+    const s = this.s, x = this.W / 2;
+    this.panel(x - 157 * s, 10 * s, 314 * s, 44 * s, .8);
+    const fields = [['FLAG RUN', run.elapsed(g.tickCount)], ['PICKUP', run.split], ['BEST', run.best]];
+    fields.forEach(([name, ticks], i) => {
+      const cx = x + (i - 1) * 100 * s;
+      this.text(name, cx, 22 * s, 11 * s, i ? '#a9c3df' : '#ffbc56', 'center', 800);
+      this.text(runTime(ticks), cx, 39 * s, 17 * s, '#fff', 'center', 800);
+    });
+  }
+  result(g, run) {
+    const x = this.W / 2, y = this.H / 2, s = Math.min(this.s, this.W / 440);
+    this.panel(x - 212 * s, y - 110 * s, 424 * s, 220 * s, .92);
+    const title = run.finish == null ? 'TIME EXPIRED' : run.record ? 'NEW PERSONAL BEST' : 'FLAG CAPTURED';
+    this.text(title, x, y - 74 * s, 19 * s, '#ffbc56', 'center', 800);
+    this.text(runTime(run.finish), x, y - 28 * s, 43 * s, '#fff', 'center', 800);
+    this.text(`${g.map.name}   /   ${TEAM_NAMES[g.human.team]}   /   ${CLASSES[g.human.cls].name}`, x, y + 17 * s, 15 * s, '#c1d2e6', 'center');
+    this.text('Pickup  ' + runTime(run.split) + '     Best  ' + runTime(run.best), x, y + 43 * s, 15 * s, '#fff', 'center');
+    this.text('Enter or A to retry    ·    Esc for menu', x, y + 80 * s, 15 * s, '#ffce81', 'center');
+  }
   topBar(g, time) {
     const W = this.W, s = this.s; const w = 330 * s, x = W / 2 - w / 2, y = 10 * s;
     this.panel(x, y, w, 44 * s, 0.55);
     this.text(`${TEAM_NAMES[0]} ${g.score[0]}`, x + 14 * s, y + 22 * s, 20 * s, TEAM_CSS[0], 'left', 800);
     this.text(`${g.score[1]} ${TEAM_NAMES[1]}`, x + w - 14 * s, y + 22 * s, 20 * s, TEAM_CSS[1], 'right', 800);
     const left = Math.max(0, g.settings.timeLimit - (g.time - (g.time0 || 0))); this.text(`${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`, W / 2, y + 15 * s, 14 * s, '#ddd', 'center');
-    g.flags.forEach((f, i) => { const t = f.state === 'home' ? 'home' : f.state === 'carried' ? 'TAKEN' : 'dropped'; this.text(`${i === 0 ? '◀' : ''}${t}${i === 1 ? '▶' : ''}`, W / 2 + (i === 0 ? -34 : 34) * s, y + 33 * s, 11 * s, f.state === 'home' ? '#8a8' : '#ff6', 'center'); });
+    g.flags.forEach((f, i) => { const t = f.state === 'home' ? 'home' : f.state === 'carried' ? 'TAKEN' : Math.max(0, Math.ceil(FLAG_RETURN_TIME - g.time + f.dropTime)) + 's'; this.text(`${i === 0 ? '◀' : ''}${t}${i === 1 ? '▶' : ''}`, W / 2 + (i === 0 ? -34 : 34) * s, y + 33 * s, 11 * s, f.state === 'home' ? '#8a8' : '#ff6', 'center'); });
   }
   killfeed(g) {
     const W = this.W, s = this.s; let y = 70 * s;
     for (const k of g.killfeed) { if (g.time - k.time > 8) continue; const t = k.attacker ? `${k.attacker}  [${k.how}]  ${k.victim}` : `${k.victim} died (${k.how})`; this.ctx.font = `600 ${13 * s}px ${FONT}`; const tw = this.ctx.measureText(t).width; this.panel(W - tw - 26 * s, y - 10 * s, tw + 14 * s, 20 * s, 0.4); let x = W - tw - 19 * s; if (k.attacker) { this.text(k.attacker, x, y, 13 * s, TEAM_CSS[k.ateam] || '#fff'); x += this.ctx.measureText(k.attacker + '  ').width; this.text(`[${k.how}]`, x, y, 13 * s, '#ccc'); x += this.ctx.measureText(`[${k.how}]  `).width; this.text(k.victim, x, y, 13 * s, TEAM_CSS[k.vteam] || '#fff'); } else this.text(t, x, y, 13 * s, '#ccc'); y += 23 * s; }
   }
-  messages(g) { const s = this.s; let y = 70 * s; for (const m of g.messages) { if (g.time - m.time > 7) continue; this.text(m.text, 16 * s, y, 14 * s, '#eee'); y += 20 * s; } }
+  messages(g) { const s = this.s; let y = (this.W < 760 * s && this.app.settings.guide ? 122 : 70) * s; for (const m of g.messages) { if (g.time - m.time > 7) continue; this.text(m.text, 16 * s, y, 14 * s, '#eee'); y += 20 * s; } }
   scoreboard(g) {
     const W = this.W, H = this.H, s = this.s; const w = Math.min(W - 40, 820 * s), x = W / 2 - w / 2, y = 90 * s;
     const rows = Math.max(...[0, 1].map(t => g.players.filter(p => p.team === t).length));
