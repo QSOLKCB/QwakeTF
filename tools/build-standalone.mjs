@@ -10,7 +10,7 @@ const js = fs.readFileSync(path.join(root, 'dist/bundle.js'), 'utf8').replace(/<
 let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 html = html.replace('<link rel="stylesheet" href="style.css">', `<style>\n${css}\n</style>`);
 if (!html.includes('<!-- QWAKE_BOOTSTRAP_START -->')) throw new Error('Missing standalone bootstrap marker');
-html = html.replace(/<!-- QWAKE_BOOTSTRAP_START -->[\s\S]*?<!-- QWAKE_BOOTSTRAP_END -->/, `<script>window.QWAKE_ASSETS=${JSON.stringify(assets)};</script>\n<script>\n${js}\n</script>`);
+html = html.replace(/<!-- QWAKE_BOOTSTRAP_START -->[\s\S]*?<!-- QWAKE_BOOTSTRAP_END -->/, () => `<script>window.QWAKE_ASSETS=${JSON.stringify(assets)};</script>\n<script>\n${js}\n</script>`);
 fs.writeFileSync(path.join(root, 'dist/QwakeTF-standalone.html'), html);
 fs.unlinkSync(path.join(root, 'dist/bundle.js'));
 console.log('assets', Object.keys(assets).length, 'files', (bytes / 1e6).toFixed(1), 'MB raw; output', (fs.statSync(path.join(root, 'dist/QwakeTF-standalone.html')).size / 1e6).toFixed(1), 'MB');

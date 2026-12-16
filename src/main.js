@@ -10,21 +10,24 @@ import { Game } from './game.js';
 import { Bot, pickBotClass, BOT_NAMES } from './bots.js';
 import { CLASSES, CLASS_LIST, WEAPONS, GRENADES, TEAM_NAMES, TEAM_CSS, TEAM_RGB, VIEW_HEIGHT, SENTRY } from './defs.js';
 import { CONTENTS, MASK_SOLID } from './world.js';
-import { buildEntityModels, ENTITY_TEXTURES, makeFlagTextures } from './models.js';
+import { Banners } from './banners.js';
+import { buildEntityModels, ENTITY_TEXTURES } from './models.js';
 import { HUD } from './hud.js';
 import { UI } from './ui.js';
-import { FpsGamepad, lookRate, idleSample } from './input.js';
+import { FlagRun } from './flag-run.js';
+import { RouteGuide } from './guide.js';
+import { MouseActions, FpsGamepad, lookRate, idleSample } from './input.js';
 
 const TICK = 1 / 60;
 const SETTINGS_KEY = 'qwaketf.settings.v2';
-const DEFAULTS = { sens: 4, invert: false, fov: 90, volume: 0.6, showFps: false, viewBob: true, crosshair: 1, padSens: 2.5, padInvert: false, padDeadzone: 0.16 };
+const DEFAULTS = { guide: true, bloom: false, sens: 4, invert: false, fov: 90, volume: 0.6, showFps: false, viewBob: true, crosshair: 1, padSens: 2.5, padInvert: false, padDeadzone: 0.16 };
 
 class App {
   constructor() {
     this.canvas = document.getElementById('game');
     this.hudCanvas = document.getElementById('hud');
     this.settings = Object.assign({}, DEFAULTS, loadSettings());
-    this.keys = new Set(); this.mouseButtons = new Set(); this.viewAngles = [0, 0, 0];
+    this.keys = new Set(); this.mouseButtons = new MouseActions(); this.viewAngles = [0, 0, 0];
     this.game = null; this.paused = true; this.state = 'loading';
     this.lastFrame = performance.now(); this.fps = 0; this.fpsAcc = 0; this.fpsN = 0;
     this.hitTime = -10; this.toasts = [];
@@ -47,7 +50,7 @@ class App {
     }
     this.assets = new Assets(this.r, this.audio, 'assets/');
     await this.assets.load([...texNames], (f) => ui.loading('Loading LibreQuake assets', 0.05 + f * 0.35));
-    for (const [k, t] of Object.entries(makeFlagTextures(this.r))) this.assets.textures.set(k, t);
+    this.banners = new Banners(this.r);
     await this.prepareMap();
     this.entModels = buildEntityModels(this.r, (n) => this.assets.tex(n));
     this.doorModels = [];
@@ -69,7 +72,7 @@ class App {
   }
   disposeGame() {
     if (this.game) this.game.dispose();
-    this.game = null;
+    this.game = this.run = this.guide = this.retryOptions = null;
     for (const model of this.doorModels || []) this.r.disposeGroups(model.groups);
     this.doorModels = [];
     this.keys.clear(); this.mouseButtons.clear();
@@ -79,6 +82,7 @@ class App {
     if (this.state === 'loading') return;
     this.audio.init(); this.audio.resume();
     this.paused = true; this.disposeGame();
+    if (opts.flagRun) opts = { ...opts, allies: 0, enemies: 0, capLimit: 1, timeLimit: 20 };
     const def = mapDefinition(opts.map);
     if (def.id !== this.mapId) {
       this.state = 'loading'; this.map = def.build();
@@ -87,9 +91,15 @@ class App {
     }
     // reset nav team markings
     for (const n of this.nav.nodes) n.teamOnly = -1;
-    const g = this.game = new Game({ map: this.map, nav: this.nav, assets: this.assets, audio: this.audio, settings: { capLimit: opts.capLimit, timeLimit: opts.timeLimit * 60, friendlyFire: opts.friendlyFire } });
+    const g = this.game = new Game({ map: this.map, nav: this.nav, assets: this.assets, audio: this.audio, settings: { flagRun: !!opts.flagRun, capLimit: opts.capLimit, timeLimit: opts.timeLimit * 60, friendlyFire: opts.friendlyFire } });
     this.doorModels = g.doors.map(d => this.r.buildBrushModel(d.brushes, (n) => this.assets.tex(n)));
     let team = opts.team; if (team < 0) team = Math.random() < 0.5 ? 0 : 1;
+    this.guide = new RouteGuide();
+    this.banners.reset();
+    if (opts.flagRun) {
+      this.run = new FlagRun(def.id, team, opts.cls);
+      this.retryOptions = { ...opts, team };
+    }
     const human = g.human = g.addPlayer({ name: opts.name || 'Player', team, cls: opts.cls });
     human.respawnTime = 0;
     const names = BOT_NAMES.slice().sort(() => Math.random() - 0.5); let ni = 0;
@@ -97,7 +107,7 @@ class App {
     for (const t of [0, 1]) for (let i = 0; i < counts[t]; i++) { const cls = pickBotClass(g, t); const p = g.addPlayer({ name: names[ni++ % names.length], team: t, cls, bot: true, skill: opts.skill }); new Bot(g, p, opts.skill); p.respawnTime = g.time + 0.3 + Math.random(); }
     this.viewAngles = [0, team === 0 ? 0 : 180, 0];
     this.state = 'playing'; this.paused = false; this.ui.hideAll();
-    if (!this.padUsed) this.lockPointer();
+    if (!this.padUsed && !document.pointerLockElement) this.lockPointer();
     if (this.ambient) this.audio.stop(this.ambient);
     this.disarmPad();
     this.ambient = this.audio.play(this.assets.sound('ambience/wind2'), null, 0.12, { loop: true });
@@ -106,7 +116,7 @@ class App {
   }
   quitToMenu() { this.disposeGame(); this.state = 'menu'; this.paused = true; if (document.pointerLockElement) { this.expectUnlock = true; document.exitPointerLock(); } this.ui.showMain(); }
   pause(menu = 'pause') { if (!this.game) return; this.paused = true; this.keys.clear(); this.mouseButtons.clear(); this.disarmPad(); this.ui.show(menu); if (document.pointerLockElement) { this.expectUnlock = true; document.exitPointerLock(); } }
-  resume() { if (!this.game) return; this.ui.hideAll(); this.paused = false; this.disarmPad(); if (!this.padUsed) this.lockPointer(); }
+  resume() { if (!this.game) return; this.ui.hideAll(); this.paused = false; this.disarmPad(); if (!this.padUsed && !document.pointerLockElement) this.lockPointer(); }
   // Disarming must also drop the cached sample: pollGamepad() stores it before acting on Start, and
   // buildCmd() later in the same frame would otherwise replay inputs held through a resume.
   disarmPad() { this.pad.disarm(); this.padState = idleSample(this.padState); }
@@ -116,8 +126,8 @@ class App {
   bindInput() {
     window.addEventListener('keydown', (e) => this.onKey(e, true));
     window.addEventListener('keyup', (e) => this.onKey(e, false));
-    this.canvas.addEventListener('mousedown', (e) => { this.padUsed = false; if (this.state === 'playing' && !this.paused) { if (!document.pointerLockElement) { this.lockPointer(); return; } this.mouseButtons.add(e.button); e.preventDefault(); } });
-    window.addEventListener('mouseup', (e) => this.mouseButtons.delete(e.button));
+    this.canvas.addEventListener('mousedown', (e) => { this.padUsed = false; if (this.state === 'playing' && !this.paused) { if (!document.pointerLockElement) { this.lockPointer(); return; } this.mouseButtons.set(e.button, true); e.preventDefault(); } });
+    window.addEventListener('mouseup', (e) => this.mouseButtons.set(e.button, false));
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('wheel', (e) => { if (this.state === 'playing' && !this.paused && this.game && this.game.human) this.cycleWeapon(e.deltaY > 0 ? 1 : -1); }, { passive: true });
     document.addEventListener('mousemove', (e) => {
@@ -146,6 +156,8 @@ class App {
       this.padUsed = false;
       this.keys.add(c);
       const h = this.game.human;
+      if (this.run && ['KeyM', 'Comma', 'KeyN'].includes(c)) return;
+      if (this.run && c === 'Enter') { this.startGame(this.retryOptions); return; }
       if (/^Digit[1-9]$/.test(c)) { const idx = +c.slice(5) - 1; if (h && idx < (h.weapons || []).length) this.selectWeapon(idx); }
       else if (c === 'KeyQ') this.lastWeapon();
       else if (c === 'KeyM' || c === 'Comma') this.pause('class');
@@ -176,6 +188,8 @@ class App {
       case 'clear': this.ui.consoleLog = []; return '';
     }
     if (!g) return `"${cmd}" needs a running match (or unknown command; try help)`;
+    if (this.run && ['class', 'team', 'addbot', 'timescale', 'host_timescale'].includes(cmd))
+      return 'Flag Run uses a fixed class, team and speed with no bots.';
     switch (cmd) {
       case 'kill': g.suicide(h); return 'suicide';
       case 'class': { const c = (a || '').toLowerCase(); if (!CLASSES[c]) return 'classes: ' + CLASS_LIST.join(' '); g.setClass(h, c); return `you will respawn as ${CLASSES[c].name}`; }
@@ -201,11 +215,11 @@ class App {
     cmd.side = active ? clamp((k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0) + (ps ? ps.move[1] : 0), -1, 1) : 0;
     cmd.up = active ? (jump ? 1 : 0) - (down ? 1 : 0) : 0;
     cmd.jump = active && jump;
-    cmd.attack = active && (this.mouseButtons.has(0) || k.has('ControlRight') || pad('attack'));
-    cmd.attack2 = active && (this.mouseButtons.has(2) || pad('attack2'));
+    cmd.attack = active && (this.mouseButtons.active(0) || k.has('ControlRight') || pad('attack'));
+    cmd.attack2 = active && (this.mouseButtons.active(2) || pad('attack2'));
     cmd.gren1 = active && (k.has('KeyG') || pad('gren1')); cmd.gren2 = active && (k.has('KeyF') || pad('gren2'));
     const dispenser = k.has('KeyR') || pad('dispenser');
-    cmd.special = active && (k.has('KeyE') || dispenser || this.mouseButtons.has(1) || pad('special')); cmd.build = dispenser ? 2 : 1;
+    cmd.special = active && (k.has('KeyE') || dispenser || this.mouseButtons.active(1) || pad('special')); cmd.build = dispenser ? 2 : 1;
     cmd.disguise = active && (k.has('KeyT') || pad('disguise')); cmd.feign = active && (k.has('KeyV') || pad('feign'));
     cmd.angles = v3.copy(this.viewAngles);
   }
@@ -214,11 +228,11 @@ class App {
     requestAnimationFrame((t) => this.frame(t));
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000); this.lastFrame = now;
     this.fpsAcc += dt; this.fpsN++; if (this.fpsAcc > 0.5) { this.fps = Math.round(this.fpsN / this.fpsAcc); this.fpsAcc = 0; this.fpsN = 0; }
-    const g = this.game;
     this.pollGamepad(dt);
-    if (g && !this.paused) {
+    const g = this.game;
+    if (g && !this.paused && !(this.run && g.roundOver)) {
       this.buildCmd();
-      g.update(dt);
+      if (g.update(dt).steps) this.mouseButtons.edges.clear();
       this.processEvents();
     }
     this.render(now / 1000, dt);
@@ -240,6 +254,7 @@ class App {
       return;
     }
     if (!playing || this.paused) return;
+    if (this.run && this.game.roundOver && s.pressed.retry) { this.startGame(this.retryOptions); return; }
     const h = this.game.human;
     if (h && !h.dead) {
       if (s.pressed.nextWeapon || s.pressed.cycleWeapon) this.cycleWeapon(1);
@@ -254,8 +269,9 @@ class App {
   processEvents() {
     const g = this.game, h = g.human;
     for (const ev of g.events) {
+      if (this.run && ev.p === h) this.run.event(ev);
       if (ev.type === 'hit') { this.hitTime = performance.now() / 1000; this.hitDmg = ev.dmg; }
-      else if (ev.type === 'spawn' && ev.p === h) { this.viewAngles = v3.copy(h.angles); h.cmd.weapon = -1; this.prevWeapon = undefined; g.center(CLASSES[h.cls].desc, 4); }
+      else if (ev.type === 'spawn' && ev.p === h) { this.viewAngles = v3.copy(h.angles); h.cmd.weapon = -1; this.prevWeapon = undefined; g.center(this.run ? 'Take the flag and bring it to your capture pad' : CLASSES[h.cls].desc, 4); }
       else if (ev.type === 'death' && ev.p === h) { this.deathAngles = v3.copy(this.viewAngles); }
       else if (ev.type === 'headshot') g.center('Headshot!', 1);
     }
@@ -323,6 +339,7 @@ class App {
       this.drawViewModel(g, time, view);
       this.audio.setListener(view.eye, angleVectors(view.angles).forward, angleVectors(view.angles).up);
     }
+    r.bloom(this.settings.bloom);
     this.hud.draw(time, dt);
   }
   light(p) { return this.probe.at(p); }
@@ -343,9 +360,11 @@ class App {
     }
     // flags
     for (const f of g.flags) {
-      let o = f.origin, yaw = time * 40 % 360;
+      let o = f.origin, yaw = f.yaw + 18 * Math.sin(g.time * 1.4);
       if (f.state === 'carried' && f.carrier) { if (f.carrier === h && !h.dead) continue; const c = f.carrier; const co = c.prevOrigin ? v3.lerp(c.prevOrigin, c.origin, alpha) : c.origin; const { forward } = angleVectors([0, c.angles[1], 0]); o = v3.add(v3.ma(co, -14, forward), [0, 0, 4]); yaw = c.angles[1] + 90; }
-      r.drawBrushModel(this.entModels['flag' + f.team], [o[0], o[1], o[2] + 16], [1.2, 1.2, 1.2], [0, yaw, 0]);
+      const pole = [o[0], o[1], o[2] + 16], angles = [0, yaw, 0];
+      r.drawBrushModel(this.entModels['flag' + f.team], pole, [1.2, 1.2, 1.2], angles);
+      this.banners.draw(f.team, pole, angles, view.eye, g.time);
       if (f.state !== 'home' && Math.random() < 0.3) g.fx.particle(v3.add(o, [0, 0, 70]), [0, 0, 30], [...TEAM_RGB[f.team], 0.8], 4, 0.6, 0, 1.2);
     }
     // buildings

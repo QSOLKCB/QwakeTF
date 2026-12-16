@@ -1,8 +1,8 @@
 # QwakeTF
 
 A browser-based, single-player tribute to **QuakeWorld Team Fortress** and **FortressOne**, with AI bots.
-Everything (engine, maps, physics, bot AI) is original JavaScript + WebGL 2. All art and sound come from
-**LibreQuake** (BSD-3-Clause), so the whole package can be shared freely.
+Choose a bot match or race the clock in **Flag Run**. QwakeTF uses JavaScript and WebGL 2 with
+original maps, procedural props and team banners alongside **LibreQuake** art and sound (BSD-3-Clause).
 
 ## Play it
 
@@ -20,6 +20,31 @@ Keep the `dist/` folder beside `index.html` when using the automatic launcher.
 - Or any static server, e.g. `python3 -m http.server 8000` / `npx serve`, then open http://localhost:8000
 
 Requires a browser with WebGL 2 (any current desktop browser).
+
+## Flag Run
+
+Pick **Flag Run** on the main menu, choose a map, team and class, then start. You have 20 minutes to
+steal the enemy flag and reach your capture pad. Two Forts puts the flag in the basement and the
+pad on the battlements. On Well, climb the tower for the flag and return to the foot of your own tower.
+
+- No bots. Each attempt starts at a fixed spawn facing the exit. Auto picks a team and retries keep it.
+- The 60 Hz simulation clock starts on first spawn. Deaths cost time, pausing stops the clock and the first
+  pickup sets the split. The finish screen stays up until you retry or leave.
+- Local bests are separate for each map, team and class. They depend on browser storage being available.
+  These are personal practice times. There is no online leaderboard.
+- Press **Enter** to restart, use **Restart run** in the pause menu, or press **A** on a controller after finishing.
+  Choose Single Player for bots, switching teams or classes during play, or slow-motion practice.
+
+## Finding your way
+
+The **flag route guide** points to the next waypoint. Turn until the arrow points up. Follow the
+jump, drop and swim hints. If the navigation graph has no path, **BEARING** points straight at the
+objective and may point through walls. In team play the guide can also point to a dropped home flag
+or a friendly carrier. The scoreboard strip counts down each dropped flag's automatic return.
+
+Turn the guide off in Settings for the classic HUD. **Bloom lighting** is optional and off by default.
+It adds a soft glow around bright parts of the scene without filtering the HUD. The pass skips
+framebuffers larger than 8,847,360 pixels.
 
 ## What's in the game
 
@@ -54,6 +79,7 @@ Requires a browser with WebGL 2 (any current desktop browser).
 
 | Key | Action |
 |---|---|
+| Enter | Restart Flag Run |
 | W A S D / Mouse | Move / aim |
 | Left click | Fire (hold to charge the sniper rifle) |
 | Right click | Sniper zoom |
@@ -96,6 +122,9 @@ Look sensitivity, stick deadzone and inversion are in **Settings**, or use the c
 
 ```
 index.html, style.css      page shell and menus styling
+src/guide.js               team-aware objective selection and route hints
+src/flag-run.js            first pickup, finish and local records
+src/banners.js             animated cloth meshes and distance switching
 src/main.js                app: loading, input, camera, entity rendering
 src/input.js               standard-mapping gamepad sampling (adapted from VANILLAJS)
 src/clock.js               fixed 60 Hz simulation clock with bounded catch-up (adapted from VANILLAJS)
@@ -121,8 +150,9 @@ dist/                      single-file standalone build
 Headless bot match, which is useful for tuning the AI: `node tools/sim.mjs 300 6` (seconds, bots per team).
 Rebuild the standalone file after code changes:
 ```
-npx esbuild src/main.js --bundle --format=iife --minify --outfile=dist/bundle.js
-node tools/build-standalone.mjs
+bun build src/main.js --target=browser --format=iife --minify --outfile=dist/bundle.js
+bun tools/build-standalone.mjs
+node tools/check-launcher.cjs
 ```
 
 ## GitHub Pages
@@ -132,6 +162,10 @@ The `Game checks` workflow deploys `main` to GitHub Pages after the launcher, as
 Repository **Settings → Pages → Source** must be **GitHub Actions**. To redeploy manually, open **Actions → Game checks → Run workflow** and select `main`. The deployment includes the modular game, assets, standalone build and licence notices. No package installation or server is required for players.
 
 ## Gameplay checks
+
+Run `bun tools/check-flag-run.mjs` for the 36 guided captures across both maps, both teams and all
+nine classes. The test drives normal movement with route waypoints. It also checks input, timing and
+cloth detail selection. The existing gameplay CI job includes these checks.
 
 Run `node tools/check-gameplay.mjs` for water-entry/exit routes in both directions, Scout and Spy
 movement, spawn clearance, navigation to flags/capture pads, repeated matches, automatic round resets,
@@ -159,6 +193,9 @@ Run `node tools/check-launcher.cjs` to check disk/HTTP launching and verify ever
 GitHub Actions also tests both maps, red-bot spawn exits, restarts and map switching in Chromium using both disk and HTTP URLs.
 
 ## Credits and licensing
+
+See [integration notes](docs/FLAG-RUN.md) for the exact VANILLAJS, FPSJS and FOUNDRY sources,
+changes and test scope. All three adaptations run locally.
 
 The gamepad sampler (`src/input.js`) and fixed-step clock (`src/clock.js`) are adapted from
 [QSOLKCB/VANILLAJS](https://github.com/QSOLKCB/VANILLAJS) (Apache-2.0). Performance changes follow the

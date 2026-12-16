@@ -85,6 +85,55 @@ const server = http.createServer((req, res) => {
         // Close the previous doors at match end to expose orphaned colliders on restart.
         await page.evaluate(() => { const a = window.qtf; a.game.endRound(0); for (const d of a.game.doors) { d.t = 0; d.origin[2] = 0; } a.quitToMenu(); });
       }
+      // Exercise both delivered front ends. Full movement runs live in check-flag-run.mjs.
+      await page.click('[data-act=run]');
+      await page.locator('#sp-team').selectOption('1');
+      await page.click('[data-act=start]');
+      await page.waitForFunction(() => window.qtf.run?.start != null);
+      const trial = await page.evaluate(() => {
+        const a = window.qtf, g = a.game, h = g.human, gl = a.r.gl;
+        a.paused = true;
+        a.runCommand('addbot blue scout');
+        a.runCommand('timescale 0.5');
+        const guide = a.guide.sample(g, h).label;
+        const f = g.flags[0];
+        h.origin = [f.origin[0] + 165, f.origin[1], f.origin[2] + 24];
+        h.prevOrigin = h.origin.slice();
+        a.viewAngles = [0, 180, 0];
+        const pixels = () => {
+          a.render(1, 0);
+          const px = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+          gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          return px;
+        };
+        a.settings.bloom = false;
+        const base = pixels();
+        a.settings.bloom = true;
+        const lit = pixels();
+        a.settings.bloom = false;
+        a.render(1, 0);
+        h.origin = [f.origin[0], f.origin[1], f.origin[2] + 24];
+        g.step(1 / 60);
+        const c = g.map.caps[1];
+        h.origin = c.mins.map((v, i) => (v + c.maxs[i]) / 2);
+        g.step(1 / 60);
+        a.processEvents();
+        a.paused = false;
+        return { guide, changed: lit.some((v, i) => v > base[i]), error: gl.getError(),
+          released: !a.r.sceneCopy, speed: g.timeScale, players: g.players.length,
+          split: a.run.split, finish: a.run.finish, team: h.team, over: g.roundOver };
+      });
+      assert.equal(trial.guide, 'TAKE BLUE FLAG');
+      assert(trial.changed && trial.released && trial.error === 0, 'bloom adds highlights without GL errors and releases texture');
+      assert.equal(trial.speed, 1);
+      assert.equal(trial.players, 1);
+      assert(trial.over && trial.split > 0 && trial.finish === trial.split + 1);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => window.qtf.run?.start != null && !window.qtf.game.roundOver);
+      const retry = await page.evaluate(() => [window.qtf.game.human.team, window.qtf.run.best, window.qtf.run.split]);
+      assert.deepEqual(retry, [trial.team, trial.finish, null], 'retry keeps team and record');
+      if (name === 'file') assert(!requests.some(u => /^https?:/.test(u)), 'offline through retry');
+      console.log(`PASS: ${name} Flag Run, bloom, capture, split and best on retry`);
       assert.deepEqual(errors, [], `${name} startup/gameplay errors`);
       console.log(`PASS: ${name} startup, assets, both maps, movement and repeated matches (${requests.length} requests)`);
       await page.close();

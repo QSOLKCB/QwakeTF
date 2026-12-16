@@ -21,7 +21,7 @@ export const PAD_HOLD = {
   scores: PAD.BACK, dispenser: PAD.L3, disguise: PAD.UP, feign: PAD.DOWN,
 };
 // Edge actions: fire once per press.
-export const PAD_PRESS = { pause: PAD.START, nextWeapon: PAD.Y, prevWeapon: PAD.LEFT, cycleWeapon: PAD.RIGHT, lastWeapon: PAD.R3 };
+export const PAD_PRESS = { retry: PAD.A, pause: PAD.START, nextWeapon: PAD.Y, prevWeapon: PAD.LEFT, cycleWeapon: PAD.RIGHT, lastWeapon: PAD.R3 };
 
 export const PAD_HELP = [
   ['Left stick', 'Move'], ['Right stick', 'Aim'], ['RT', 'Fire (hold to charge sniper rifle)'], ['LT', 'Sniper zoom'],
@@ -76,3 +76,17 @@ export class FpsGamepad {
 
 /** Look rate in degrees per second from deflection: quadratic response for fine aim near centre. */
 export function lookRate(deflection, sensitivity) { return deflection === 0 ? 0 : Math.sign(deflection) * deflection * deflection * sensitivity * 60; }
+
+// Adapted from VANILLAJS modules/input Actions (Apache-2.0). Keep the rising
+// edge through zero-tick frames, even if the button was released in between.
+export class MouseActions {
+  held = new Set();
+  edges = new Set();
+  set(button, down) {
+    if (down && !this.held.has(button)) this.edges.add(button);
+    if (down) this.held.add(button);
+    else this.held.delete(button);
+  }
+  active(button) { return this.held.has(button) || this.edges.has(button); }
+  clear() { this.held.clear(); this.edges.clear(); }
+}

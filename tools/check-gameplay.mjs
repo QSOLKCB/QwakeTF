@@ -88,3 +88,6 @@ for (const def of MAPS) {
   assert(demo.velocity[2] > 500 && !demo.dead, 'grenade self-knockback lost');
   console.log(`PASS: drowning/respawn, rocket jump (${Math.round(peak - 24)} units) and grenade knockback`);
 }
+
+// Exercise the route guide under the same CI job.
+await import('./check-flag-run.mjs');
